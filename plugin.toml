@@ -37,6 +37,7 @@ icon = "plus"
 [[contributes.menus]]
 menu = "markdown.codeBlock"
 command = "edit-diagram"
+primary = true
 when = "markdownCodeBlockLang == 'mermaid' && !markdownCodeBlockReadOnly"
 
 [[contributes.menus]]
