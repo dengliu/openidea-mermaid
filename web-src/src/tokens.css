@@ -1,0 +1,100 @@
+/* Fallback OpenIDEA design tokens (overridden at runtime by OpenIDEA's frame-bridge theme). */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --bg-app: #f7f8fa;
+  --bg-editor: #ffffff;
+  --bg-elev: #f3f5f8;
+  --bg-popup: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: #ebedf0;
+  --bg-selected: #d4e2ff;
+  --bg-toolbar-hover: rgba(0, 0, 0, 0.06);
+  --bg-floating-toolbar: #ffffff;
+
+  --fg: #1f2328;
+  --fg-strong: #0d1117;
+  --fg-secondary: #59636e;
+  --fg-muted: #6e7781;
+  --fg-on-accent: #ffffff;
+
+  --border: #d8dee4;
+  --border-strong: #c0c8d2;
+  --border-popup: #cfd6df;
+
+  --accent: #3574f0;
+  --focus-ring: #3574f0;
+  --danger: #d1242f;
+  --success: #1a7f37;
+  --warning: #9a6700;
+  --info: #0969da;
+  --link: #3574f0;
+  --vcs-modified: #9a6700;
+  --chart-series: #0969da;
+
+  --radius-small: 4px;
+  --radius-control: 6px;
+  --radius-popup: 8px;
+  --radius-island: 10px;
+  --shadow-popup: 0 6px 24px rgba(15, 23, 42, 0.14);
+
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+}
+
+:root[data-theme="dark"] {
+  --bg-app: #1e1f22;
+  --bg-editor: #1e1f22;
+  --bg-elev: #2b2d30;
+  --bg-popup: #2b2d30;
+  --bg-input: #1e1f22;
+  --bg-hover: #35373b;
+  --bg-selected: #2e436e;
+  --bg-toolbar-hover: rgba(255, 255, 255, 0.08);
+  --bg-floating-toolbar: #2b2d30;
+
+  --fg: #bcbec4;
+  --fg-strong: #dfe1e5;
+  --fg-secondary: #9da0a8;
+  --fg-muted: #7a7e85;
+  --fg-on-accent: #ffffff;
+
+  --border: #393b40;
+  --border-strong: #4e5157;
+  --border-popup: #43454a;
+
+  --accent: #3574f0;
+  --focus-ring: #548af7;
+  --danger: #f75464;
+  --success: #57965c;
+  --warning: #c29e4a;
+  --info: #548af7;
+  --link: #548af7;
+  --vcs-modified: #c29e4a;
+  --chart-series: #548af7;
+
+  --shadow-popup: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}

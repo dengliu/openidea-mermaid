@@ -1,0 +1,81 @@
+id = "dengliu.mermaid"
+name = "Mermaid Visual Editor"
+version = "0.1.0"
+icon = "icons/mermaid.svg"
+icon-dark = "icons/mermaid-dark.svg"
+description = "Visual diagram editor for Mermaid 12.4.1 in Markdown fenced code blocks (Live Preview, Preview Only, Split, Source) and standalone .mmd/.mermaid files. Emits strictly standard Mermaid syntax with shared IDE undo/redo."
+authors = ["Deng Liu"]
+homepage = "https://github.com/dengliu/openidea-mermaid"
+license = "Apache-2.0"
+change-notes = "0.1.0 — initial release with visual Mermaid 12.4.1 editor for Markdown code blocks (via markdown.codeBlock menu, CodeLens, context menu, and editor title) and standalone .mmd/.mermaid files."
+categories = ["tools"]
+engines.openidea = "^1.28"
+wasm = "dist/plugin.wasm"
+activation = [
+    "on-command:edit-diagram",
+    "on-command:insert-diagram",
+    "on-language:markdown",
+]
+
+[capabilities]
+required = ["editor.read", "editor.write"]
+
+[capabilities.reasons]
+"editor.read" = "Read the active Markdown document to locate fenced Mermaid code blocks."
+"editor.write" = "Apply your visual Mermaid diagram edits back to the Markdown fence as a normal undoable edit."
+
+[[contributes.commands]]
+id = "edit-diagram"
+title = "Edit Mermaid Diagram"
+icon = "edit"
+
+[[contributes.commands]]
+id = "insert-diagram"
+title = "Insert Mermaid Diagram"
+icon = "plus"
+
+[[contributes.menus]]
+menu = "markdown.codeBlock"
+command = "edit-diagram"
+when = "markdownCodeBlockLang == 'mermaid' && !markdownCodeBlockReadOnly"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "edit-diagram"
+when = "editorLang == markdown"
+
+[[contributes.menus]]
+menu = "editor.title"
+command = "edit-diagram"
+when = "editorLang == markdown"
+
+[[contributes.providers]]
+languages = ["markdown"]
+kinds = ["code-lenses"]
+
+[[contributes.dialogs]]
+id = "diagram-editor"
+title = "Mermaid Visual Editor"
+web = "web/dialog.html"
+width = 1280
+height = 820
+
+[[contributes.customEditors]]
+id = "mermaid-editor"
+title = "Mermaid Visual Editor"
+patterns = ["*.mmd", "*.mermaid"]
+priority = "default"
+layout = "preview"
+web = "web/custom-editor.html"
+
+[[contributes.fileIcons]]
+id = "mermaid"
+patterns = ["*.mmd", "*.mermaid"]
+icon = "icons/mermaid.svg"
+iconDark = "icons/mermaid-dark.svg"
+
+[[contributes.fileTemplates]]
+id = "mermaid-diagram"
+name = "Mermaid Diagram"
+extension = "mmd"
+path = "templates/diagram.mmd"

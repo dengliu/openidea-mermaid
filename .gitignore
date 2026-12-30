@@ -1,0 +1,8 @@
+/target
+/dist/*.wasm
+/web
+/web-src/node_modules
+/web-src/test-results
+/web-src/playwright-report
+*.oip
+.DS_Store
