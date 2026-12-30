@@ -60,6 +60,7 @@ title = "Mermaid Visual Editor"
 web = "web/dialog.html"
 width = 1280
 height = 820
+dismissOnOutsideClick = true
 
 [[contributes.customEditors]]
 id = "mermaid-editor"

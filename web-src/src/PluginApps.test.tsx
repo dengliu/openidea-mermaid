@@ -38,7 +38,7 @@ function createMockDialogBridge() {
 }
 
 describe("DialogApp & CustomEditorApp plugin webviews", () => {
-  it("completes the full ready -> init -> edit -> apply -> close dialog round-trip", async () => {
+  it("auto-saves edits on each change, coalesces in-flight applies, and closes cleanly on Esc", async () => {
     const mock = createMockDialogBridge();
     window.openidea = mock.bridge;
 
@@ -58,27 +58,38 @@ describe("DialogApp & CustomEditorApp plugin webviews", () => {
     });
 
     await screen.findByText(/docs\/arch\.md : L7–10/);
-    const applyBtn = screen.getByRole("button", { name: "Apply" });
-    expect(applyBtn).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply & Close" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 
-    // Open the live source drawer and edit the diagram.
+    // Open the live source drawer and make two rapid edits while the first apply is in flight.
     fireEvent.click(screen.getByRole("button", { name: /Code/i }));
     const textarea = await screen.findByRole("textbox", { name: "Mermaid source" });
     fireEvent.change(textarea, { target: { value: "flowchart TD\n  A[Client] --> C[Cache]" } });
+    fireEvent.change(textarea, { target: { value: "flowchart TD\n  A[Client] --> D[Queue]" } });
 
-    expect(applyBtn).toHaveProperty("disabled", false);
-    fireEvent.click(screen.getByRole("button", { name: "Apply & Close" }));
+    // Only the first apply was sent immediately; the second waits until the first settles.
+    expect(mock.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: "ready" },
+      { type: "apply", source: "flowchart TD\n  A[Client] --> C[Cache]" },
+    ]);
 
-    const parsedSent = mock.sent.map((s) => JSON.parse(s));
-    expect(parsedSent[1]).toEqual({
-      type: "apply",
-      source: "flowchart TD\n  A[Client] --> C[Cache]",
-    });
+    // Pressing Esc while a save is still pending waits for the final save to complete before closing.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(mock.close).not.toHaveBeenCalled();
 
     act(() => {
       mock.deliver({ type: "applied", ok: true, version: 2, startLine: 6, endLine: 9 });
     });
+    expect(mock.sent.map((s) => JSON.parse(s))[2]).toEqual({
+      type: "apply",
+      source: "flowchart TD\n  A[Client] --> D[Queue]",
+    });
+    expect(mock.close).not.toHaveBeenCalled();
 
+    act(() => {
+      mock.deliver({ type: "applied", ok: true, version: 3, startLine: 6, endLine: 9 });
+    });
     expect(mock.close).toHaveBeenCalledTimes(1);
     expect(mock.sent.map((s) => JSON.parse(s)).at(-1)).toEqual({ type: "close" });
   });

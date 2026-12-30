@@ -122,6 +122,8 @@ export interface MermaidVisualEditorProps {
   initialInlineEditing?: boolean;
   /** Render the expanded visual editor inline filling its container (plugin dialog / custom editor). */
   embedded?: boolean;
+  /** Called when the user presses Escape on an idle embedded canvas (after popovers/selection clear). */
+  onRequestClose?: () => void;
   onToggleSource: () => void;
   onChangeSource: (nextSource: string) => void;
   onUndo: () => void;
@@ -1210,6 +1212,7 @@ export function MermaidVisualEditor({
   editingSource,
   initialInlineEditing = false,
   embedded = false,
+  onRequestClose,
   onToggleSource,
   onChangeSource,
   onUndo,
@@ -1336,6 +1339,11 @@ export function MermaidVisualEditor({
       return key === "g" || key === "d";
     });
   }, [expanded, isVisualActive, kind.mode]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    expandedDialogRef.current?.focus({ preventScroll: true });
+  }, [embedded]);
 
   const getActiveSvg = useCallback((): SVGSVGElement | null => {
     const host = expanded ? expandedSvgHostRef.current : inlineSvgHostRef.current;
@@ -2122,7 +2130,11 @@ export function MermaidVisualEditor({
           setSelectedNodeIds([]);
           setSelectedEdgeIndex(null);
           setSelectedSubgraphId(null);
-        } else if (expanded && !embedded) {
+        } else if (selectedItemId !== null) {
+          setSelectedItemId(null);
+        } else if (embedded) {
+          onRequestClose?.();
+        } else if (expanded) {
           setExpanded(false);
           expandedCloseFocusRef.current?.focus();
         } else if (inlineEditing) {
@@ -2173,6 +2185,7 @@ export function MermaidVisualEditor({
       activeSelectedSubgraphId,
       cancelInlineLabel,
       contextMenu,
+      embedded,
       expanded,
       flowchart,
       handleCopySelection,
@@ -2186,6 +2199,7 @@ export function MermaidVisualEditor({
       isVisualActive,
       kind.mode,
       onRedo,
+      onRequestClose,
       onUndo,
       openInlineLabelForEdge,
       openInlineLabelForNode,
@@ -4012,7 +4026,11 @@ export function MermaidVisualEditor({
                 autoFocus
                 onChange={(e) => setItemEditDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setEditingItem(false);
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEditingItem(false);
+                  }
                 }}
               />
               <button type="submit" className={clsx(styles.toolBtn, styles.toolBtnPrimary)}>
@@ -4060,7 +4078,11 @@ export function MermaidVisualEditor({
                 autoFocus
                 onChange={(e) => setItemEditDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setEditingItem(false);
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEditingItem(false);
+                  }
                 }}
               />
               <button type="submit" className={clsx(styles.toolBtn, styles.toolBtnPrimary)}>
@@ -4165,54 +4187,64 @@ export function MermaidVisualEditor({
               </button>
             </>
           )}
-          <select
-            className={styles.directionSelect}
-            aria-label={tx("Diagram direction")}
-            value={flowchart.direction === "TB" ? "TD" : flowchart.direction}
-            onChange={(e) => commitSource(setFlowchartDirection(source, e.target.value as FlowchartDirection))}
-          >
-            {DIRECTIONS.map((dir) => (
-              <option key={dir} value={dir}>
-                {dir}
-              </option>
-            ))}
-          </select>
-          <select
-            className={styles.directionSelect}
-            aria-label={tx("Diagram layout")}
-            title={tx("Diagram layout")}
-            value={flowchart.layout ?? "elk"}
-            onChange={(e) => commitSource(setFlowchartLayout(source, e.target.value as FlowchartLayoutEngine))}
-          >
-            {LAYOUT_ENGINES.map((eng) => (
-              <option key={eng.id} value={eng.id}>
-                {tx(eng.label)}
-              </option>
-            ))}
-          </select>
-          <select
-            className={styles.directionSelect}
-            aria-label={tx("Line curve")}
-            title={tx("Line curve")}
-            value={
-              flowchart.layout === "grid"
-                ? (flowchart.gridCurve ?? "")
-                : flowchart.layout === "dagre"
-                  ? (flowchart.flowchartCurve ?? "")
-                  : ""
-            }
-            onChange={(e) => {
-              const val = e.target.value as FlowchartCurveStyle | "";
-              commitSource(setFlowchartCurve(source, val || null));
-            }}
-          >
-            <option value="">{tx("Auto")}</option>
-            {CURVE_STYLES.map((c) => (
-              <option key={c.id} value={c.id}>
-                {tx(c.label)}
-              </option>
-            ))}
-          </select>
+          <label className={styles.toolbarField}>
+            <span className={styles.toolbarFieldLabel}>{tx("Direction")}</span>
+            <select
+              className={styles.directionSelect}
+              aria-label={tx("Diagram direction")}
+              title={tx("Diagram direction")}
+              value={flowchart.direction === "TB" ? "TD" : flowchart.direction}
+              onChange={(e) => commitSource(setFlowchartDirection(source, e.target.value as FlowchartDirection))}
+            >
+              {DIRECTIONS.map((dir) => (
+                <option key={dir} value={dir}>
+                  {dir}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.toolbarField}>
+            <span className={styles.toolbarFieldLabel}>{tx("Layout")}</span>
+            <select
+              className={styles.directionSelect}
+              aria-label={tx("Diagram layout")}
+              title={tx("Diagram layout")}
+              value={flowchart.layout ?? "elk"}
+              onChange={(e) => commitSource(setFlowchartLayout(source, e.target.value as FlowchartLayoutEngine))}
+            >
+              {LAYOUT_ENGINES.map((eng) => (
+                <option key={eng.id} value={eng.id}>
+                  {tx(eng.label)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.toolbarField}>
+            <span className={styles.toolbarFieldLabel}>{tx("Lines")}</span>
+            <select
+              className={styles.directionSelect}
+              aria-label={tx("Line curve")}
+              title={tx("Line curve")}
+              value={
+                flowchart.layout === "grid"
+                  ? (flowchart.gridCurve ?? "")
+                  : flowchart.layout === "dagre"
+                    ? (flowchart.flowchartCurve ?? "")
+                    : ""
+              }
+              onChange={(e) => {
+                const val = e.target.value as FlowchartCurveStyle | "";
+                commitSource(setFlowchartCurve(source, val || null));
+              }}
+            >
+              <option value="">{tx("Auto")}</option>
+              {CURVE_STYLES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {tx(c.label)}
+                </option>
+              ))}
+            </select>
+          </label>
         </>
       )}
 

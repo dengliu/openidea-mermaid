@@ -78,7 +78,12 @@ test("renders Mermaid 12.4.1 visually in dialog.html, edits layout/curves/nodes,
   await expect(svg).toBeVisible();
   await expect(page.locator("[data-mermaid-expanded-dialog]")).toContainText("API Gateway");
 
-  // Add a new shape via the left shape palette rail.
+  // Verify no modal Apply/Cancel footer buttons are shown.
+  await expect(page.getByRole("button", { name: "Apply & Close" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+
+  // Add a new shape via the left shape palette rail (this selects the new node and auto-saves).
   await page.getByRole("button", { name: "Insert shape" }).click();
   await page.getByRole("button", { name: "Rectangle" }).first().click();
 
@@ -86,27 +91,44 @@ test("renders Mermaid 12.4.1 visually in dialog.html, edits layout/curves/nodes,
   await page.getByRole("combobox", { name: "Diagram layout" }).selectOption("grid");
   await page.getByRole("combobox", { name: "Line curve" }).selectOption("rounded");
 
-  // Verify the live source drawer emits strictly standard Mermaid 12.4.1 (zero custom layout comments).
-  await page.getByRole("button", { name: "Code" }).click();
-  const sourceArea = page.getByRole("textbox", { name: "Mermaid source" });
-  await expect(sourceArea).toContainText("layout: grid");
-  await expect(sourceArea).toContainText("curve: rounded");
-  const currentSource = await sourceArea.inputValue();
-  expect(currentSource).not.toContain("openidea-layout");
-
-  // Click Apply & Close and verify exact apply payload + dialog close.
-  await page.getByRole("button", { name: "Apply & Close" }).click();
+  // Verify auto-save already sent clean standard Mermaid 12.4.1 with zero custom layout comments.
   await expect
-    .poll(async () => page.evaluate(() => (window as unknown as { __testBridge: { isClosed: () => boolean } }).__testBridge.isClosed()))
-    .toBe(true);
+    .poll(async () =>
+      page.evaluate(() => {
+        const sent = (window as unknown as { __testBridge: { sent: string[] } }).__testBridge.sent.map((s) =>
+          JSON.parse(s),
+        );
+        const applies = sent.filter((m: { type: string }) => m.type === "apply");
+        return applies.at(-1)?.source ?? "";
+      }),
+    )
+    .toContain("curve: rounded");
 
-  const sent = await page.evaluate(() =>
-    (window as unknown as { __testBridge: { sent: string[] } }).__testBridge.sent.map((s) => JSON.parse(s)),
-  );
-  const applyMsg = sent.find((m: { type: string }) => m.type === "apply");
-  expect(applyMsg).toBeTruthy();
-  expect(applyMsg.source).toContain("layout: grid");
-  expect(applyMsg.source).not.toContain("openidea-layout");
+  const latestSource = await page.evaluate(() => {
+    const sent = (window as unknown as { __testBridge: { sent: string[] } }).__testBridge.sent.map((s) =>
+      JSON.parse(s),
+    );
+    return sent.filter((m: { type: string }) => m.type === "apply").at(-1)?.source ?? "";
+  });
+  expect(latestSource).toContain("layout: grid");
+  expect(latestSource).not.toContain("openidea-layout");
+
+  // Layered Escape: focus the canvas while the newly inserted node is selected.
+  // 1st Esc clears selection without closing the dialog; 2nd Esc closes it.
+  await page.locator("[data-mermaid-expanded-dialog]").focus();
+  await expect(page.getByRole("region", { name: "Node properties" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Node properties" })).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { __testBridge: { isClosed: () => boolean } }).__testBridge.isClosed()),
+  ).toBe(false);
+
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(async () =>
+      page.evaluate(() => (window as unknown as { __testBridge: { isClosed: () => boolean } }).__testBridge.isClosed()),
+    )
+    .toBe(true);
 });
 
 test("edits standalone .mmd files bidirectionally in custom-editor.html", async ({ page }) => {

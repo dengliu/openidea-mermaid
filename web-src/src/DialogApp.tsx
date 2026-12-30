@@ -39,16 +39,65 @@ export function DialogApp() {
   const [path, setPath] = useState("");
   const [lineRange, setLineRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const [readOnly, setReadOnly] = useState(false);
-  const [savedSource, setSavedSource] = useState("");
   const [source, setSource] = useState("");
   const [history, setHistory] = useState<{ undo: string[]; redo: string[] }>({ undo: [], redo: [] });
   const [svgState, setSvgState] = useState<{ svg?: string; error?: string }>({});
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; text?: string }>({
     kind: "idle",
   });
-  const closeAfterApplyRef = useRef(false);
 
-  const dirty = initialized && source !== savedSource;
+  const latestSourceRef = useRef("");
+  const lastSyncedSourceRef = useRef("");
+  const inFlightSourceRef = useRef<string | null>(null);
+  const readOnlyRef = useRef(false);
+  const closeAfterFlushRef = useRef(false);
+
+  latestSourceRef.current = source;
+  readOnlyRef.current = readOnly;
+
+  const closeDialogNow = useCallback(() => {
+    const bridge = window.openidea;
+    if (!bridge) return;
+    closeAfterFlushRef.current = false;
+    bridge.postMessage(JSON.stringify({ type: "close" }));
+    bridge.dialog?.close();
+  }, []);
+
+  const flushNext = useCallback(() => {
+    if (readOnlyRef.current) {
+      if (closeAfterFlushRef.current) closeDialogNow();
+      return;
+    }
+    const bridge = window.openidea;
+    if (!bridge) {
+      lastSyncedSourceRef.current = latestSourceRef.current;
+      setStatus({ kind: "saved", text: "Saved" });
+      return;
+    }
+    if (inFlightSourceRef.current !== null) return;
+    if (latestSourceRef.current === lastSyncedSourceRef.current) {
+      if (closeAfterFlushRef.current) closeDialogNow();
+      return;
+    }
+    const nextSource = latestSourceRef.current;
+    inFlightSourceRef.current = nextSource;
+    setStatus({ kind: "saving", text: "Saving…" });
+    bridge.postMessage(JSON.stringify({ type: "apply", source: nextSource }));
+  }, [closeDialogNow]);
+
+  const requestClose = useCallback(() => {
+    const bridge = window.openidea;
+    if (!bridge) return;
+    if (
+      readOnlyRef.current ||
+      (inFlightSourceRef.current === null && latestSourceRef.current === lastSyncedSourceRef.current)
+    ) {
+      closeDialogNow();
+      return;
+    }
+    closeAfterFlushRef.current = true;
+    flushNext();
+  }, [closeDialogNow, flushNext]);
 
   useEffect(() => {
     const bridge = window.openidea;
@@ -57,7 +106,8 @@ export function DialogApp() {
       setInitialized(true);
       setPath("preview.md");
       setLineRange({ start: 0, end: 4 });
-      setSavedSource(FALLBACK_STARTER);
+      latestSourceRef.current = FALLBACK_STARTER;
+      lastSyncedSourceRef.current = FALLBACK_STARTER;
       setSource(FALLBACK_STARTER);
       return;
     }
@@ -70,41 +120,43 @@ export function DialogApp() {
         return;
       }
       if (msg.type === "init") {
+        const initSource = msg.source ?? "";
+        const initReadOnly = Boolean(msg.readOnly);
+        latestSourceRef.current = initSource;
+        lastSyncedSourceRef.current = initSource;
+        inFlightSourceRef.current = null;
+        closeAfterFlushRef.current = false;
+        readOnlyRef.current = initReadOnly;
         setInitialized(true);
         setPath(msg.path ?? "");
         setLineRange({ start: msg.startLine ?? 0, end: msg.endLine ?? 0 });
-        setReadOnly(Boolean(msg.readOnly));
-        setSavedSource(msg.source ?? "");
-        setSource(msg.source ?? "");
+        setReadOnly(initReadOnly);
+        setSource(initSource);
         setHistory({ undo: [], redo: [] });
         setStatus({ kind: "idle" });
       } else if (msg.type === "applied") {
+        const sentSource = inFlightSourceRef.current;
+        inFlightSourceRef.current = null;
         if (msg.ok) {
-          setSavedSource((prev) => {
-            void prev;
-            return latestSourceRef.current;
-          });
+          if (sentSource !== null) lastSyncedSourceRef.current = sentSource;
           if (typeof msg.startLine === "number" && typeof msg.endLine === "number") {
             setLineRange({ start: msg.startLine, end: msg.endLine });
           }
-          setStatus({ kind: "saved", text: "Applied to Markdown" });
-          if (closeAfterApplyRef.current) {
-            closeAfterApplyRef.current = false;
-            bridge.postMessage(JSON.stringify({ type: "close" }));
-            bridge.dialog?.close();
+          if (latestSourceRef.current !== lastSyncedSourceRef.current) {
+            flushNext();
+          } else {
+            setStatus({ kind: "saved", text: "Saved" });
+            if (closeAfterFlushRef.current) closeDialogNow();
           }
         } else {
-          closeAfterApplyRef.current = false;
-          setStatus({ kind: "error", text: msg.error ?? "Failed to apply edits" });
+          closeAfterFlushRef.current = false;
+          setStatus({ kind: "error", text: msg.error ?? "Failed to save" });
         }
       }
     });
 
     bridge.postMessage(JSON.stringify({ type: "ready" }));
-  }, []);
-
-  const latestSourceRef = useRef(source);
-  latestSourceRef.current = source;
+  }, [closeDialogNow, flushNext]);
 
   useEffect(() => {
     if (!initialized) return;
@@ -129,72 +181,63 @@ export function DialogApp() {
     };
   }, [initialized, source, themeKey]);
 
-  const handleChangeSource = useCallback((next: string) => {
-    setSource((current) => {
-      if (next === current) return current;
+  const handleChangeSource = useCallback(
+    (next: string) => {
+      const current = latestSourceRef.current;
+      if (next === current) return;
+      latestSourceRef.current = next;
       setHistory((h) => ({ undo: [...h.undo.slice(-99), current], redo: [] }));
-      return next;
-    });
-    setStatus({ kind: "idle" });
-  }, []);
+      setSource(next);
+      flushNext();
+    },
+    [flushNext],
+  );
 
   const handleUndo = useCallback(() => {
     setHistory((h) => {
       if (h.undo.length === 0) return h;
       const previous = h.undo[h.undo.length - 1]!;
       const current = latestSourceRef.current;
+      latestSourceRef.current = previous;
       setSource(previous);
-      setStatus({ kind: "idle" });
+      flushNext();
       return { undo: h.undo.slice(0, -1), redo: [...h.redo, current] };
     });
-  }, []);
+  }, [flushNext]);
 
   const handleRedo = useCallback(() => {
     setHistory((h) => {
       if (h.redo.length === 0) return h;
       const next = h.redo[h.redo.length - 1]!;
       const current = latestSourceRef.current;
+      latestSourceRef.current = next;
       setSource(next);
-      setStatus({ kind: "idle" });
+      flushNext();
       return { undo: [...h.undo, current], redo: h.redo.slice(0, -1) };
     });
-  }, []);
-
-  const applyChanges = useCallback(
-    (closeAfter: boolean) => {
-      if (readOnly) return;
-      const bridge = window.openidea;
-      if (!bridge) {
-        setSavedSource(latestSourceRef.current);
-        setStatus({ kind: "saved", text: "Applied" });
-        return;
-      }
-      closeAfterApplyRef.current = closeAfter;
-      setStatus({ kind: "saving", text: "Applying…" });
-      bridge.postMessage(JSON.stringify({ type: "apply", source: latestSourceRef.current }));
-    },
-    [readOnly],
-  );
-
-  const handleCancel = useCallback(() => {
-    window.openidea?.postMessage(JSON.stringify({ type: "close" }));
-    window.openidea?.dialog?.close();
-  }, []);
+  }, [flushNext]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (dirty && !readOnly) applyChanges(false);
-      } else if (mod && e.key === "Enter") {
+        flushNext();
+      } else if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
         e.preventDefault();
-        if (!readOnly) applyChanges(true);
+        requestClose();
       }
     };
+    const onFlush = () => flushNext();
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dirty, readOnly, applyChanges]);
+    window.addEventListener("blur", onFlush);
+    window.addEventListener("pagehide", onFlush);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onFlush);
+      window.removeEventListener("pagehide", onFlush);
+    };
+  }, [flushNext, requestClose]);
 
   if (!initialized) {
     return (
@@ -214,6 +257,7 @@ export function DialogApp() {
           editable={!readOnly}
           editingSource={false}
           embedded
+          onRequestClose={requestClose}
           onToggleSource={() => {}}
           onChangeSource={handleChangeSource}
           onUndo={handleUndo}
@@ -226,8 +270,12 @@ export function DialogApp() {
             {shortPath(path)}
             {lineRange.end > 0 ? ` : L${lineRange.start + 1}–${lineRange.end + 1}` : ""}
           </span>
-          {dirty && <span className={`${styles.badge} ${styles.badgeDirty}`}>Unsaved changes</span>}
-          {!dirty && status.kind === "saved" && (
+        </div>
+        <div className={styles.statusRight}>
+          {status.kind === "saving" && (
+            <span className={`${styles.badge} ${styles.badgeSaving}`}>{status.text}</span>
+          )}
+          {status.kind === "saved" && (
             <span className={`${styles.badge} ${styles.badgeSaved}`}>{status.text}</span>
           )}
           {status.kind === "error" && (
@@ -235,27 +283,7 @@ export function DialogApp() {
               {status.text}
             </span>
           )}
-        </div>
-        <div className={styles.actions}>
-          <button type="button" className={styles.btn} onClick={handleCancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={styles.btn}
-            disabled={readOnly || !dirty || status.kind === "saving"}
-            onClick={() => applyChanges(false)}
-          >
-            Apply
-          </button>
-          <button
-            type="button"
-            className={`${styles.btn} ${styles.btnPrimary}`}
-            disabled={readOnly || status.kind === "saving"}
-            onClick={() => applyChanges(true)}
-          >
-            Apply &amp; Close
-          </button>
+          <span className={styles.hint}>Auto-saved · Esc to close</span>
         </div>
       </footer>
     </div>
