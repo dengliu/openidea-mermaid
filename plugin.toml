@@ -3,11 +3,11 @@ name = "Mermaid Visual Editor"
 version = "0.1.0"
 icon = "icons/mermaid.svg"
 icon-dark = "icons/mermaid-dark.svg"
-description = "Visual diagram editor for Mermaid 12.4.1 in Markdown fenced code blocks (Live Preview, Preview Only, Split, Source) and standalone .mmd/.mermaid files. Emits strictly standard Mermaid syntax with shared IDE undo/redo."
+description = "Visual diagram editor for Mermaid 12.4.1 in Markdown fenced code blocks (Live Preview, Split, Source) and standalone .mmd/.mermaid files. Emits strictly standard Mermaid syntax with shared IDE undo/redo."
 authors = ["Deng Liu"]
 homepage = "https://github.com/dengliu/openidea-mermaid"
 license = "Apache-2.0"
-change-notes = "0.1.0 — initial release with visual Mermaid 12.4.1 editor for Markdown code blocks (via markdown.codeBlock menu, CodeLens, context menu, and editor title) and standalone .mmd/.mermaid files."
+change-notes = "0.1.0 — initial release with visual Mermaid 12.4.1 editor for Markdown code blocks (Live Preview markdown.codeBlock menu, Source/Split CodeLens, context menu, and editor title) and standalone .mmd/.mermaid files."
 categories = ["tools"]
 engines.openidea = "^1.28"
 wasm = "dist/plugin.wasm"
@@ -54,7 +54,7 @@ icon = "plus"
 menu = "markdown.codeBlock"
 command = "edit-diagram"
 primary = true
-when = "markdownCodeBlockLang == 'mermaid' && !markdownCodeBlockReadOnly"
+when = "markdownCodeBlockLang == 'mermaid' && !markdownCodeBlockReadOnly && markdownViewMode == 'live'"
 
 [[contributes.menus]]
 menu = "editor.context"

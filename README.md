@@ -4,7 +4,7 @@
 
 # Mermaid Visual Editor for OpenIDEA
 
-A visual diagram editor plugin (`dengliu.mermaid`) for [OpenIDEA](https://github.com/l0ng-ai/openidea), powered by **Mermaid 12.4.1**. Edit fenced ```` ```mermaid ```` blocks directly from Markdown Live Preview, Preview Only, Split, or Source mode, as well as standalone `.mmd` / `.mermaid` files — emitting strictly standard Mermaid syntax with live auto-save and shared IDE undo/redo.
+A visual diagram editor plugin (`dengliu.mermaid`) for [OpenIDEA](https://github.com/l0ng-ai/openidea), powered by **Mermaid 12.4.1**. Edit fenced ```` ```mermaid ```` blocks directly from Markdown Live Preview, Split, or Source mode, as well as standalone `.mmd` / `.mermaid` files — emitting strictly standard Mermaid syntax with live auto-save and shared IDE undo/redo.
 
 <p align="center">
   <img alt="Animated demo of Mermaid Visual Editor in OpenIDEA" src="./screenshots/visual-editor-demo.webp" width="900" />
@@ -12,7 +12,7 @@ A visual diagram editor plugin (`dengliu.mermaid`) for [OpenIDEA](https://github
 
 ## Features
 
-- **Markdown Live Preview & Preview Only (`markdown.codeBlock` menu, API 1.28):** Adds an **Edit Mermaid Diagram** button directly on every fenced ```` ```mermaid ```` block (and opens on double-click via `primary = true`). Edits auto-save back to the exact Markdown fence — preserving list indentation and blockquote prefixes — as normal undoable edits (`⌘Z` / `Ctrl+Z`).
+- **Markdown Live Preview (`markdown.codeBlock` menu, API 1.28):** Adds an **Edit Mermaid Diagram** button directly on every fenced ```` ```mermaid ```` block (and opens on double-click via `primary = true`), while keeping Preview Only read-only. Edits auto-save back to the exact Markdown fence — preserving list indentation and blockquote prefixes — as normal undoable edits (`⌘Z` / `Ctrl+Z`).
 - **Source & Split mode integration:** Displays an **Edit diagram visually** CodeLens above every ```` ```mermaid ```` block, plus editor context menu, editor title toolbar, and **Insert Mermaid Diagram** command.
 - **Standalone `.mmd` / `.mermaid` custom editor:** Open Mermaid files directly with custom Mermaid file icons and live bidirectional source ↔ visual split editing.
 - **Strictly standard Mermaid 12.4.1 syntax:**
