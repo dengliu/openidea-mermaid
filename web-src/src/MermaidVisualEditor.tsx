@@ -1245,6 +1245,18 @@ export function MermaidVisualEditor({
   const [hoveredSubgraphId, setHoveredSubgraphId] = useState<string | null>(null);
   const [inlineLabel, setInlineLabel] = useState<InlineLabelTarget | null>(null);
   const [inlineLabelDraft, setInlineLabelDraft] = useState("");
+  const [inlineLabelMetrics, setInlineLabelMetrics] = useState<{
+    cxPct?: number;
+    cyPct?: number;
+    widthPct?: number;
+    minHeightPct?: number;
+    fontSizePx?: number;
+    fontFamily?: string;
+    lineHeight?: string;
+    fontWeight?: string;
+    color?: string;
+    textAlign?: CSSProperties["textAlign"];
+  } | null>(null);
   const [inlineSelectionFlags, setInlineSelectionFlags] = useState<RichLabelFlags>({
     b: false,
     i: false,
@@ -1449,14 +1461,24 @@ export function MermaidVisualEditor({
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, [inlineLabel, syncRichSelectionState]);
 
-  // Hide the underlying SVG label text while editing in-place and match the live SVG font scale/color directly on the rich editor element.
+  // Hide the underlying SVG label text while editing in-place and mirror the live SVG label box + typography
+  // inside `.stageWrap`'s untransformed coordinate space (so pan/zoom never double-scale or shift the editor).
   useLayoutEffect(() => {
-    if (!inlineLabel) return;
+    if (!inlineLabel) {
+      setInlineLabelMetrics(null);
+      return;
+    }
     const host = expanded ? expandedSvgHostRef.current : inlineSvgHostRef.current;
     const svg = host?.querySelector<SVGSVGElement>("svg");
-    const rect = svg?.getBoundingClientRect();
-    const scale =
-      rect && rect.width > 0 && geometry && geometry.viewBox.width > 0 ? rect.width / geometry.viewBox.width : 1;
+    const svgRect = svg?.getBoundingClientRect();
+    const stageW =
+      host && host.clientWidth > 0
+        ? host.clientWidth
+        : svgRect && svgRect.width > 0 && zoom > 0
+          ? svgRect.width / zoom
+          : 0;
+    const stageScale =
+      stageW > 0 && geometry && geometry.viewBox.width > 0 ? stageW / geometry.viewBox.width : 1;
 
     const hiddenEls: Array<{ el: SVGElement; prev: string }> = [];
     const hideEl = (el: SVGElement | null | undefined) => {
@@ -1469,18 +1491,69 @@ export function MermaidVisualEditor({
       const ng = geometry?.nodes.find((n) => n.id === inlineLabel.id);
       const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id);
       const labelG = ng?.element.querySelector<SVGGElement>("g.label");
-      const richEl = richInputRef.current;
-      if (richEl) {
-        const baseFontPx = Number.parseFloat(editingNode?.style?.fontSize ?? "") || 16;
-        richEl.style.fontSize = `${Math.max(9, Number((baseFontPx * scale).toFixed(2)))}px`;
-        if (!editingNode?.style?.color) {
-          const textSample = ng?.element.querySelector<HTMLElement>("foreignObject .nodeLabel, foreignObject p");
-          const computed = textSample ? getComputedStyle(textSample).color : "";
-          if (computed) richEl.style.color = computed;
-        }
+      const fo = labelG?.querySelector<SVGForeignObjectElement>("foreignObject");
+      const foRect = fo?.getBoundingClientRect();
+      const textSample = labelG?.querySelector<HTMLElement>(
+        "foreignObject .nodeLabel p, foreignObject .nodeLabel, foreignObject p, foreignObject span",
+      );
+      const computed = textSample ? getComputedStyle(textSample) : null;
+      const renderedFontPx = computed ? Number.parseFloat(computed.fontSize) : NaN;
+      const baseFontPx =
+        Number.parseFloat(editingNode?.style?.fontSize ?? "") ||
+        (Number.isFinite(renderedFontPx) && renderedFontPx > 0 ? renderedFontPx : 16);
+      const fontSizePx = Math.max(4, Number((baseFontPx * stageScale).toFixed(2)));
+      const renderedLineHeightPx = computed ? Number.parseFloat(computed.lineHeight) : NaN;
+      const lineHeight =
+        Number.isFinite(renderedLineHeightPx) && Number.isFinite(renderedFontPx) && renderedFontPx > 0
+          ? String(Number((renderedLineHeightPx / renderedFontPx).toFixed(4)))
+          : "1.5";
+      const fontFamily = editingNode?.style?.fontFamily || computed?.fontFamily || "var(--font-ui)";
+      const fontWeight = editingNode?.style?.fontWeight || computed?.fontWeight || undefined;
+      const color = editingNode?.style?.color || computed?.color || undefined;
+      const textAlign =
+        editingNode?.style?.textAlign ??
+        ((computed?.textAlign === "left" || computed?.textAlign === "right" || computed?.textAlign === "center"
+          ? computed.textAlign
+          : "center") as CSSProperties["textAlign"]);
+
+      let cxPct: number | undefined;
+      let cyPct: number | undefined;
+      let widthPct: number | undefined;
+      let minHeightPct: number | undefined;
+      if (
+        foRect &&
+        foRect.width > 0 &&
+        foRect.height > 0 &&
+        svgRect &&
+        svgRect.width > 0 &&
+        svgRect.height > 0 &&
+        geometry &&
+        geometry.viewBox.width > 0
+      ) {
+        cxPct = ((foRect.left + foRect.width / 2 - svgRect.left) / svgRect.width) * 100;
+        cyPct = ((foRect.top + foRect.height / 2 - svgRect.top) / svgRect.height) * 100;
+        const foWidthSvg = (foRect.width / svgRect.width) * geometry.viewBox.width;
+        const boxWidthSvg = ng ? ng.box.width : foWidthSvg;
+        const targetWidthSvg = Math.max(foWidthSvg, Math.min(boxWidthSvg, 64));
+        widthPct = (targetWidthSvg / geometry.viewBox.width) * 100;
+        minHeightPct = (foRect.height / svgRect.height) * 100;
       }
+
+      setInlineLabelMetrics({
+        cxPct,
+        cyPct,
+        widthPct,
+        minHeightPct,
+        fontSizePx,
+        fontFamily,
+        lineHeight,
+        fontWeight,
+        color,
+        textAlign,
+      });
       hideEl(labelG);
     } else if (inlineLabel.kind === "edge" && svg) {
+      setInlineLabelMetrics(null);
       const eg = geometry?.edges.find((e) => e.index === inlineLabel.index);
       const dataId = eg?.element.getAttribute("data-id");
       if (dataId) {
@@ -1494,21 +1567,27 @@ export function MermaidVisualEditor({
       const sgg = geometry?.subgraphs.find((s) => s.id === inlineLabel.id);
       const editingSg = flowchart?.subgraphs.find((s) => s.id === inlineLabel.id);
       const labelG = sgg?.element.querySelector<SVGGElement>("g.cluster-label");
-      const richEl = richInputRef.current;
-      if (richEl) {
-        const textSample = labelG?.querySelector<HTMLElement>(
-          "foreignObject .nodeLabel, foreignObject p, foreignObject span",
-        );
-        const baseFontPx =
-          Number.parseFloat(editingSg?.style?.fontSize ?? "") ||
-          (textSample ? Number.parseFloat(getComputedStyle(textSample).fontSize) : NaN) ||
-          14;
-        richEl.style.fontSize = `${Math.max(10, Number((baseFontPx * scale).toFixed(2)))}px`;
-        if (!editingSg?.style?.color) {
-          const computedColor = textSample ? getComputedStyle(textSample).color : "";
-          if (computedColor) richEl.style.color = computedColor;
-        }
-      }
+      const textSample = labelG?.querySelector<HTMLElement>(
+        "foreignObject .nodeLabel p, foreignObject .nodeLabel, foreignObject p, foreignObject span",
+      );
+      const computed = textSample ? getComputedStyle(textSample) : null;
+      const renderedFontPx = computed ? Number.parseFloat(computed.fontSize) : NaN;
+      const baseFontPx =
+        Number.parseFloat(editingSg?.style?.fontSize ?? "") ||
+        (Number.isFinite(renderedFontPx) && renderedFontPx > 0 ? renderedFontPx : 14);
+      const fontSizePx = Math.max(4, Number((baseFontPx * stageScale).toFixed(2)));
+      const renderedLineHeightPx = computed ? Number.parseFloat(computed.lineHeight) : NaN;
+      const lineHeight =
+        Number.isFinite(renderedLineHeightPx) && Number.isFinite(renderedFontPx) && renderedFontPx > 0
+          ? String(Number((renderedLineHeightPx / renderedFontPx).toFixed(4)))
+          : "1.4";
+      setInlineLabelMetrics({
+        fontSizePx,
+        fontFamily: editingSg?.style?.fontFamily || computed?.fontFamily || "var(--font-ui)",
+        lineHeight,
+        fontWeight: editingSg?.style?.fontWeight || computed?.fontWeight || undefined,
+        color: editingSg?.style?.color || computed?.color || undefined,
+      });
       hideEl(labelG);
     }
 
@@ -1567,9 +1646,9 @@ export function MermaidVisualEditor({
       const ng = g?.nodes.find((n) => n.id === nodeId);
       const anchor = opts?.point ?? (ng ? { x: ng.box.cx, y: ng.box.cy } : null);
       const xPct =
-        anchor && g && g.viewBox.width > 0 ? clampPct(((anchor.x - g.viewBox.x) / g.viewBox.width) * 100) : 50;
+        anchor && g && g.viewBox.width > 0 ? ((anchor.x - g.viewBox.x) / g.viewBox.width) * 100 : 50;
       const yPct =
-        anchor && g && g.viewBox.height > 0 ? clampPct(((anchor.y - g.viewBox.y) / g.viewBox.height) * 100) : 50;
+        anchor && g && g.viewBox.height > 0 ? ((anchor.y - g.viewBox.y) / g.viewBox.height) * 100 : 50;
       const initial = opts?.seedDraft ?? mermaidLabelToEditableText(node?.label ?? nodeId);
       const nextTarget: InlineLabelTarget = {
         kind: "node",
@@ -4925,21 +5004,43 @@ export function MermaidVisualEditor({
                   const editingNode = flowchart?.nodes.find((n) => n.id === inlineLabel.id);
                   const ng = geometry?.nodes.find((n) => n.id === inlineLabel.id);
                   const vb = geometry?.viewBox;
-                  const cxPct =
-                    ng && vb && vb.width > 0 ? clampPct(((ng.box.cx - vb.x) / vb.width) * 100) : inlineLabel.xPct;
-                  const cyPct =
-                    ng && vb && vb.height > 0 ? clampPct(((ng.box.cy - vb.y) / vb.height) * 100) : inlineLabel.yPct;
-                  const minWidthPct = ng && vb && vb.width > 0 ? (ng.box.width / vb.width) * 100 : undefined;
-                  const minHeightPct = ng && vb && vb.height > 0 ? (ng.box.height / vb.height) * 100 : undefined;
+                  const foAttrW =
+                    Number.parseFloat(
+                      ng?.element.querySelector("g.label foreignObject")?.getAttribute("width") ?? "0",
+                    ) || 0;
+                  const foAttrH =
+                    Number.parseFloat(
+                      ng?.element.querySelector("g.label foreignObject")?.getAttribute("height") ?? "0",
+                    ) || 0;
+                  const fallbackCxPct =
+                    ng && vb && vb.width > 0 ? ((ng.box.cx - vb.x) / vb.width) * 100 : inlineLabel.xPct;
+                  const fallbackCyPct =
+                    ng && vb && vb.height > 0 ? ((ng.box.cy - vb.y) / vb.height) * 100 : inlineLabel.yPct;
+                  const fallbackWidthSvg =
+                    ng && foAttrW > 0 ? Math.max(foAttrW, Math.min(ng.box.width, 64)) : ng?.box.width;
+                  const fallbackWidthPct =
+                    fallbackWidthSvg && vb && vb.width > 0 ? (fallbackWidthSvg / vb.width) * 100 : undefined;
+                  const fallbackMinHeightPct =
+                    ng && vb && vb.height > 0
+                      ? ((foAttrH > 0 ? foAttrH : ng.box.height) / vb.height) * 100
+                      : undefined;
+                  const cxPct = inlineLabelMetrics?.cxPct ?? fallbackCxPct;
+                  const cyPct = inlineLabelMetrics?.cyPct ?? fallbackCyPct;
+                  const widthPct = inlineLabelMetrics?.widthPct ?? fallbackWidthPct;
+                  const minHeightPct = inlineLabelMetrics?.minHeightPct ?? fallbackMinHeightPct;
                   const isTextBox = editingNode?.style?.fill === "none" && editingNode?.style?.stroke === "none";
                   const richStyle: CSSProperties = {
-                    fontFamily: editingNode?.style?.fontFamily || "var(--font-ui)",
-                    fontSize: editingNode?.style?.fontSize || undefined,
-                    fontWeight: editingNode?.style?.fontWeight || undefined,
+                    fontFamily: inlineLabelMetrics?.fontFamily ?? editingNode?.style?.fontFamily ?? "var(--font-ui)",
+                    fontSize:
+                      inlineLabelMetrics?.fontSizePx !== undefined
+                        ? `${inlineLabelMetrics.fontSizePx}px`
+                        : editingNode?.style?.fontSize || undefined,
+                    lineHeight: inlineLabelMetrics?.lineHeight ?? undefined,
+                    fontWeight: inlineLabelMetrics?.fontWeight ?? editingNode?.style?.fontWeight ?? undefined,
                     fontStyle: editingNode?.style?.fontStyle || undefined,
                     textDecoration: editingNode?.style?.textDecoration || undefined,
-                    textAlign: editingNode?.style?.textAlign ?? "center",
-                    color: editingNode?.style?.color || undefined,
+                    textAlign: inlineLabelMetrics?.textAlign ?? editingNode?.style?.textAlign ?? "center",
+                    color: inlineLabelMetrics?.color ?? editingNode?.style?.color ?? undefined,
                   };
                   return (
                     <div
@@ -4952,7 +5053,7 @@ export function MermaidVisualEditor({
                       style={{
                         left: `${cxPct}%`,
                         top: `${cyPct}%`,
-                        ...(minWidthPct !== undefined ? { minWidth: `${minWidthPct}%` } : {}),
+                        ...(widthPct !== undefined ? { width: `${widthPct}%` } : {}),
                         ...(minHeightPct !== undefined ? { minHeight: `${minHeightPct}%` } : {}),
                       }}
                     >
@@ -4964,7 +5065,7 @@ export function MermaidVisualEditor({
                         contentEditable
                         suppressContentEditableWarning
                         spellCheck={false}
-                        className={styles.inlineLabelRich}
+                        className={clsx(styles.inlineLabelRich, ng && styles.inlineLabelRichLive)}
                         style={richStyle}
                         onInput={(e) => {
                           const nextVal = serializeRichLabelDom(e.currentTarget);
@@ -5055,13 +5156,17 @@ export function MermaidVisualEditor({
                       ? Math.max(0, Math.min(94, ((sgg.box.y + 4 - vb.y) / vb.height) * 100))
                       : inlineLabel.yPct;
                   const groupRichStyle: CSSProperties = {
-                    fontFamily: editingSg?.style?.fontFamily || "var(--font-ui)",
-                    fontSize: editingSg?.style?.fontSize || undefined,
-                    fontWeight: editingSg?.style?.fontWeight || undefined,
+                    fontFamily: inlineLabelMetrics?.fontFamily ?? editingSg?.style?.fontFamily ?? "var(--font-ui)",
+                    fontSize:
+                      inlineLabelMetrics?.fontSizePx !== undefined
+                        ? `${inlineLabelMetrics.fontSizePx}px`
+                        : editingSg?.style?.fontSize || undefined,
+                    lineHeight: inlineLabelMetrics?.lineHeight ?? undefined,
+                    fontWeight: inlineLabelMetrics?.fontWeight ?? editingSg?.style?.fontWeight ?? undefined,
                     fontStyle: editingSg?.style?.fontStyle || undefined,
                     textDecoration: editingSg?.style?.textDecoration || undefined,
                     textAlign: editingSg?.style?.textAlign ?? "center",
-                    color: editingSg?.style?.color || undefined,
+                    color: inlineLabelMetrics?.color ?? editingSg?.style?.color ?? undefined,
                   };
                   return (
                     <div

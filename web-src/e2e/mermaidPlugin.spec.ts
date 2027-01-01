@@ -174,3 +174,116 @@ test("edits standalone .mmd files bidirectionally in custom-editor.html", async 
   expect(writes[0]!.text).toContain("Worker");
   expect(writes[0]!.text).toContain("{");
 });
+
+test("keeps inline label editor pixel-aligned on tall zoomed flowcharts and cylinders", async ({ page }) => {
+  await page.addInitScript(() => {
+    let onMsg: ((raw: string) => void) | null = null;
+    (window as unknown as { openidea: unknown }).openidea = {
+      theme: {
+        dark: false,
+        vars: {
+          "--bg-app": "#f7f8fa",
+          "--bg-editor": "#ffffff",
+          "--bg-elev": "#f3f5f8",
+          "--fg": "#1f2328",
+          "--fg-strong": "#0d1117",
+          "--fg-secondary": "#59636e",
+          "--accent": "#3574f0",
+          "--border": "#d8dee4",
+        },
+      },
+      onThemeChange: () => {},
+      onMessage: (fn: (raw: string) => void) => {
+        onMsg = fn;
+      },
+      postMessage: (raw: string) => {
+        const parsed = JSON.parse(raw) as { type: string };
+        if (parsed.type === "ready") {
+          setTimeout(() => {
+            onMsg?.(
+              JSON.stringify({
+                type: "init",
+                source: [
+                  "flowchart TD",
+                  "  subgraph Tier0[Workloads]",
+                  '    TopNode["<b>Worker Ckpt Prewarmer</b><br/>ctx=ckpt-prewarm · wl=eval"]',
+                  '    TopPeer["<b>Cache Warmer</b><br/>ctx=warmer · wl=pretrain"]',
+                  "  end",
+                  "  TopNode --> Step1[Step 1]",
+                  "  TopPeer --> Step1",
+                  "  Step1 --> Step2[Step 2]",
+                  "  Step2 --> Step3[Step 3]",
+                  "  Step3 --> Step4[Step 4]",
+                  "  Step4 --> Step5[Step 5]",
+                  "  Step5 --> Step6[Step 6]",
+                  "  Step6 --> Step7[Step 7]",
+                  "  Step7 --> Step8[Step 8]",
+                  "  Step8 --> Step9[Step 9]",
+                  "  Step9 --> Step10[Step 10]",
+                  "  Step10 --> Step11[Step 11]",
+                  "  Step11 --> Step12[Step 12]",
+                  "  Step12 --> Step13[Step 13]",
+                  "  Step13 --> Step14[Step 14]",
+                  "  Step14 --> Step15[Step 15]",
+                  "  Step15 --> Step16[Step 16]",
+                  "  Step16 --> Step17[Step 17]",
+                  "  Step17 --> Step18[Step 18]",
+                  "  Step18 --> Db[(Primary Store)]",
+                ].join("\n"),
+                path: "/work/docs/pipeline.md",
+                startLine: 0,
+                endLine: 25,
+                readOnly: false,
+                viewMode: "live",
+              }),
+            );
+          }, 10);
+        }
+      },
+      dialog: { close: () => {} },
+    };
+  });
+
+  await page.goto("/dialog.html");
+  await expect(page.locator('[data-hit-node="TopNode"]').first()).toBeVisible();
+
+  // Zoom in twice so zoom !== 1 exercises stageScale invariance.
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+
+  const measureAndVerify = async (nodeId: string, textHint: string) => {
+    await page.locator(`[data-hit-node="${nodeId}"]`).first().dblclick({ force: true });
+    const tb = page.locator('[data-mermaid-inline-label] [role="textbox"]');
+    await expect(tb).toBeVisible();
+
+    const { fo, editor, yPct } = await page.evaluate((hint) => {
+      const svg = document.querySelector("[data-md-mermaid-preview] svg")!;
+      const node = [...svg.querySelectorAll("g.node")].find((n) => n.textContent?.includes(hint))!;
+      const foEl = node.querySelector("g.label foreignObject")!;
+      const svgR = svg.getBoundingClientRect();
+      const foR = foEl.getBoundingClientRect();
+      const tbR = document.querySelector('[data-mermaid-inline-label] [role="textbox"]')!.getBoundingClientRect();
+      return {
+        yPct: ((foR.y + foR.height / 2 - svgR.y) / svgR.height) * 100,
+        fo: { cx: foR.x + foR.width / 2, cy: foR.y + foR.height / 2, w: foR.width, h: foR.height },
+        editor: { cx: tbR.x + tbR.width / 2, cy: tbR.y + tbR.height / 2, w: tbR.width, h: tbR.height },
+      };
+    }, textHint);
+
+    expect(Math.abs(editor.cx - fo.cx)).toBeLessThan(2);
+    expect(Math.abs(editor.cy - fo.cy)).toBeLessThan(2);
+    expect(Math.abs(editor.w - fo.w)).toBeLessThan(2);
+    expect(Math.abs(editor.h - fo.h)).toBeLessThan(2);
+
+    await page.keyboard.press("Escape");
+    await expect(tb).toHaveCount(0);
+    return { yPct };
+  };
+
+  const topMetrics = await measureAndVerify("TopNode", "Prewarmer");
+  // Ensure the top node genuinely sits above the old 8% clamp threshold.
+  expect(topMetrics.yPct).toBeLessThan(8);
+
+  // Cylinder label sits below the curved top lid and must remain aligned too.
+  await measureAndVerify("Db", "Primary Store");
+});
