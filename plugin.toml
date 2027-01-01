@@ -17,6 +17,22 @@ activation = [
     "on-language:markdown",
 ]
 
+[[screenshots]]
+path = "screenshots/live-preview-mermaid.png"
+alt = "Markdown Live Preview showing a rendered Mermaid flowchart with the Edit Mermaid Diagram button in the code-block header and custom Mermaid file icons in the Project tree"
+
+[[screenshots]]
+path = "screenshots/visual-editor-demo.webp"
+alt = "Animated demo: clicking Edit Mermaid Diagram from Markdown Live Preview, styling nodes and inspecting standard Mermaid 12.4.1 source in the visual editor dialog, and seeing the Markdown diagram update live in place"
+
+[[screenshots]]
+path = "screenshots/visual-editor-dialog.png"
+alt = "Mermaid Visual Editor modal dialog with Direction, Layout, and Lines controls, shape palette, floating node inspector, and live auto-save status bar"
+
+[[screenshots]]
+path = "screenshots/mmd-split-editor.png"
+alt = "Standalone .mmd file open in OpenIDEA split view with Mermaid 12.4.1 source on the left and the interactive visual diagram canvas on the right"
+
 [capabilities]
 required = ["editor.read", "editor.write"]
 

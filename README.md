@@ -1,17 +1,44 @@
+<p align="center">
+  <img alt="Mermaid Visual Editor" src="./icons/mermaid.svg" width="80" />
+</p>
+
 # Mermaid Visual Editor for OpenIDEA
 
-Visual diagram editor plugin (`dengliu.mermaid`) for [OpenIDEA](https://github.com/l0ng-ai/openidea), powered by **Mermaid 12.4.1**.
+A visual diagram editor plugin (`dengliu.mermaid`) for [OpenIDEA](https://github.com/l0ng-ai/openidea), powered by **Mermaid 12.4.1**. Edit fenced ```` ```mermaid ```` blocks directly from Markdown Live Preview, Preview Only, Split, or Source mode, as well as standalone `.mmd` / `.mermaid` files — emitting strictly standard Mermaid syntax with live auto-save and shared IDE undo/redo.
+
+<p align="center">
+  <img alt="Animated demo of Mermaid Visual Editor in OpenIDEA" src="./screenshots/visual-editor-demo.webp" width="900" />
+</p>
 
 ## Features
 
-- **Markdown Live Preview & Preview Only (`markdown.codeBlock` menu, API 1.28):** Adds an **Edit Mermaid Diagram** button directly on every fenced ```` ```mermaid ```` block. Edits apply back to the exact Markdown fence as a normal undoable edit (`⌘Z` / `Ctrl+Z` works seamlessly).
+- **Markdown Live Preview & Preview Only (`markdown.codeBlock` menu, API 1.28):** Adds an **Edit Mermaid Diagram** button directly on every fenced ```` ```mermaid ```` block (and opens on double-click via `primary = true`). Edits auto-save back to the exact Markdown fence — preserving list indentation and blockquote prefixes — as normal undoable edits (`⌘Z` / `Ctrl+Z`).
 - **Source & Split mode integration:** Displays an **Edit diagram visually** CodeLens above every ```` ```mermaid ```` block, plus editor context menu, editor title toolbar, and **Insert Mermaid Diagram** command.
-- **Standalone `.mmd` / `.mermaid` custom editor:** Open Mermaid files directly in a split/preview visual editor with live bidirectional synchronization and shared undo/redo.
+- **Standalone `.mmd` / `.mermaid` custom editor:** Open Mermaid files directly with custom Mermaid file icons and live bidirectional source ↔ visual split editing.
 - **Strictly standard Mermaid 12.4.1 syntax:**
-  - Full visual graph editing on `flowchart` / `graph` (add/edit/delete nodes, edges, subgraphs, drag-to-connect, endpoint rewiring, WYSIWYG rich labels, native `Auto (ELK)` / `Dagre` / `Grid` layouts, diagram & per-edge curve styles, and `layout: grid` row/column placement with drag-to-cell).
+  - Full visual graph editing on `flowchart` / `graph` (add/edit/delete nodes, edges, subgraphs, drag-to-connect, endpoint rewiring, WYSIWYG rich labels, `Auto (ELK)` / `Dagre` / `Grid` layouts, diagram & per-edge curve styles, and `layout: grid` drag-to-cell placement).
   - Structured visual editing on `sequenceDiagram`, `stateDiagram`, `classDiagram`, and `erDiagram`.
-  - Graceful source drawer + live preview fallback for `pie`, `gantt`, `timeline`, `journey`, and advanced syntax.
+  - Live `Code` drawer + preview fallback for `pie`, `gantt`, `timeline`, `journey`, and advanced syntax.
   - Automatic OpenIDEA theme sync (Islands Light, Islands Dark, and custom themes).
+
+## Screenshots
+
+| Markdown Live Preview | Visual Editor Dialog | Standalone `.mmd` Split Editor |
+| :---: | :---: | :---: |
+| ![Markdown Live Preview](./screenshots/live-preview-mermaid.png) | ![Visual Editor Dialog](./screenshots/visual-editor-dialog.png) | ![Standalone .mmd Split Editor](./screenshots/mmd-split-editor.png) |
+
+## Commands & Menus
+
+- `Edit Mermaid Diagram` (`dengliu.mermaid.edit-diagram`) — contributed to `markdown.codeBlock` (`primary = true`), `editor.context`, `editor.title`, and Markdown CodeLens.
+- `Insert Mermaid Diagram` (`dengliu.mermaid.insert-diagram`) — inserts a starter ```` ```mermaid ```` block at the caret and opens the visual editor.
+- **Custom Editor & File Icons** — default visual editor and file icons for `*.mmd` and `*.mermaid`, plus a **Mermaid Diagram** file template.
+
+## Capabilities
+
+| Capability | Why it is needed |
+| --- | --- |
+| `editor.read` | Reads the active Markdown document to locate fenced ```` ```mermaid ```` blocks and receive block text from `markdown.codeBlock`. |
+| `editor.write` | Applies visual diagram edits back to the exact Markdown fence as a normal undoable edit. |
 
 ## Building & Testing
 
@@ -25,7 +52,7 @@ make test
 # Run Playwright Chromium end-to-end tests
 make e2e
 
-# Validate package manifest, assets, and Wasm component with OpenIDEA CLI
+# Validate package manifest, screenshots, assets, and Wasm component
 openidea-plugin check .
 ```
 
@@ -36,4 +63,8 @@ make build
 openidea-plugin link .
 ```
 
-Requires OpenIDEA plugin API `^1.28` (`menu = "markdown.codeBlock"`).
+Requires OpenIDEA plugin API `^1.28` (`menu = "markdown.codeBlock"` and `dismissOnOutsideClick`).
+
+## License
+
+[Apache-2.0](LICENSE)

@@ -9,8 +9,8 @@
 pub mod fences;
 
 use crate::fences::{
-    CodeBlockArg, JsonPosition, JsonRange, MermaidFence, build_fence_body_edit, fence_summary,
-    find_fence_at_line, resolve_target_fence, scan_mermaid_fences,
+    CodeBlockArg, JsonPosition, JsonRange, MermaidFence, build_fence_body_edit_with_prefix,
+    fence_summary, find_fence_at_line, resolve_target_fence, scan_mermaid_fences,
 };
 use openidea_plugin::language_features::{CodeLens, Document as LangDoc, LanguageFeatures};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
@@ -31,6 +31,7 @@ struct DialogSession {
     path: String,
     start_line: u32,
     end_line: u32,
+    line_prefix: String,
     source: String,
     read_only: bool,
     view_mode: String,
@@ -109,27 +110,49 @@ impl MermaidPlugin {
             .path
             .or_else(|| ctx.editor().map(|e| e.path()))
             .unwrap_or_default();
-        let read_only = arg.read_only.unwrap_or(false);
         let view_mode = arg.view_mode.unwrap_or_else(|| "live".into());
+        let has_exact_range =
+            arg.start_line.is_some() && arg.end_line.is_some() && arg.content_range.is_some();
 
-        // Refresh from the live editor document when available so coordinates and text are authoritative.
+        // API 1.28 contract: `startLine`, `endLine`, `contentRange`, and `linePrefix` are `null`
+        // when the IDE cannot identify the block's exact lines. Open read-only and never write.
+        if !has_exact_range {
+            let source = arg.text.unwrap_or_default();
+            self.open_dialog_for_session(DialogSession {
+                path,
+                start_line: 0,
+                end_line: 0,
+                line_prefix: String::new(),
+                source,
+                read_only: true,
+                view_mode,
+            })?;
+            return Ok(true);
+        }
+
+        let read_only = arg.read_only.unwrap_or(false);
         let mut source = arg.text.unwrap_or_default();
         let mut start_line = arg.start_line.unwrap_or(0);
         let mut end_line = arg.end_line.unwrap_or(start_line);
+        let mut line_prefix = arg.line_prefix.unwrap_or_default();
 
         if let Some(editor) = ctx.editor()
             && let Ok(doc) = editor.document()
-            && let Some(fence) = resolve_target_fence(&doc.text, arg.start_line, Some(&source))
+            && let Some(fence) = resolve_target_fence(&doc.text, Some(start_line), Some(&source))
         {
             source = fence.text;
             start_line = fence.start_line;
             end_line = fence.end_line;
+            if line_prefix.is_empty() && !fence.line_prefix.is_empty() {
+                line_prefix = fence.line_prefix;
+            }
         }
 
         self.open_dialog_for_session(DialogSession {
             path,
             start_line,
             end_line,
+            line_prefix,
             source,
             read_only,
             view_mode,
@@ -190,6 +213,7 @@ impl MermaidPlugin {
                 path,
                 start_line: fence.start_line,
                 end_line: fence.end_line,
+                line_prefix: fence.line_prefix,
                 source: fence.text,
                 read_only: false,
                 view_mode: "source".into(),
@@ -226,14 +250,15 @@ impl MermaidPlugin {
         let updated = editor.document()?;
         let start_hint = insert_pos.line + if insert_pos.character == 0 { 1 } else { 2 };
         let fence = resolve_target_fence(&updated.text, Some(start_hint), Some(STARTER_MERMAID));
-        let (start_line, end_line) = fence
-            .map(|f| (f.start_line, f.end_line))
-            .unwrap_or((start_hint, start_hint + 4));
+        let (start_line, end_line, line_prefix) = fence
+            .map(|f| (f.start_line, f.end_line, f.line_prefix))
+            .unwrap_or((start_hint, start_hint + 4, String::new()));
 
         self.open_dialog_for_session(DialogSession {
             path,
             start_line,
             end_line,
+            line_prefix,
             source: STARTER_MERMAID.into(),
             read_only: false,
             view_mode: "source".into(),
@@ -246,7 +271,7 @@ impl MermaidPlugin {
             return Ok(());
         };
         if session.read_only {
-            self.post_applied_error("This Markdown document is read-only.");
+            self.post_applied_error("This Mermaid block is read-only.");
             return Ok(());
         }
         let Some(editor) = ctx.editor() else {
@@ -264,7 +289,12 @@ impl MermaidPlugin {
             return Ok(());
         };
 
-        let edit = build_fence_body_edit(&doc.text, &fence, new_source);
+        let prefix = if !session.line_prefix.is_empty() {
+            session.line_prefix.as_str()
+        } else {
+            fence.line_prefix.as_str()
+        };
+        let edit = build_fence_body_edit_with_prefix(&doc.text, &fence, new_source, prefix);
         match editor.apply_edits(doc.version, &[edit]) {
             Ok(new_version) => {
                 let normalized = new_source.replace("\r\n", "\n").trim_end_matches('\n').to_string();
@@ -389,13 +419,14 @@ impl LanguageFeatures for MermaidPlugin {
                     content_range: Some(JsonRange {
                         start: JsonPosition {
                             line: fence.content_range.start.line,
-                            col: fence.content_range.start.character,
+                            character: fence.content_range.start.character,
                         },
                         end: JsonPosition {
                             line: fence.content_range.end.line,
-                            col: fence.content_range.end.character,
+                            character: fence.content_range.end.character,
                         },
                     }),
+                    line_prefix: Some(fence.line_prefix),
                     read_only: Some(false),
                     view_mode: Some("source".into()),
                 };
@@ -472,7 +503,8 @@ mod tests {
             "text": "flowchart TD\n  Alpha[Alpha] --> Beta[Beta]",
             "startLine": 11,
             "endLine": 14,
-            "contentRange": { "start": { "line": 12, "col": 0 }, "end": { "line": 14, "col": 0 } },
+            "contentRange": { "start": { "line": 12, "character": 0 }, "end": { "line": 14, "character": 0 } },
+            "linePrefix": "",
             "readOnly": false,
             "viewMode": "live"
         })
@@ -519,5 +551,84 @@ mod tests {
         let doc = host.editor_text();
         assert!(doc.contains("```mermaid\nflowchart LR"));
         assert!(doc.contains("Client[Client] --> Service[Service]"));
+    }
+
+    #[test]
+    fn edit_diagram_preserves_line_prefix_for_blockquote_and_list_fences() {
+        let host = MockHost::install().with_capabilities(&["editor.read", "editor.write"]);
+        let initial = [
+            "# Notes",
+            "",
+            "> - ```mermaid",
+            ">   flowchart LR",
+            ">     A[A] --> B[B]",
+            ">   ```",
+            "",
+        ]
+        .join("\n");
+        host.open_editor("/work/docs/notes.md", "markdown", &initial, &[(0, 0, 0, 0)]);
+
+        let mut plugin = MermaidPlugin::default();
+        let ctx = host.invocation();
+        let menu_arg = serde_json::json!({
+            "path": "/work/docs/notes.md",
+            "language": "mermaid",
+            "info": "mermaid",
+            "text": "flowchart LR\n  A[A] --> B[B]",
+            "startLine": 2,
+            "endLine": 5,
+            "contentRange": { "start": { "line": 3, "character": 0 }, "end": { "line": 5, "character": 0 } },
+            "linePrefix": ">   ",
+            "readOnly": false,
+            "viewMode": "live"
+        })
+        .to_string();
+
+        plugin.run_command(CMD_EDIT_DIAGRAM, &ctx, Some(&menu_arg)).unwrap();
+        let apply_msg = serde_json::json!({
+            "type": "apply",
+            "source": "flowchart TD\n  A[Start] --> C[End]"
+        })
+        .to_string();
+        plugin.handle(DIALOG_ID, ViewEvent::Message(apply_msg), &ctx).unwrap();
+
+        let next_doc = host.editor_text();
+        assert!(next_doc.contains("> - ```mermaid\n>   flowchart TD\n>     A[Start] --> C[End]\n>   ```"));
+    }
+
+    #[test]
+    fn edit_diagram_treats_null_range_as_read_only_and_never_writes() {
+        let host = MockHost::install().with_capabilities(&["editor.read", "editor.write"]);
+        let initial = "```mermaid\nflowchart LR\n  A --> B\n```\n";
+        host.open_editor("/work/docs/ambiguous.md", "markdown", initial, &[(0, 0, 0, 0)]);
+
+        let mut plugin = MermaidPlugin::default();
+        let ctx = host.invocation();
+        let menu_arg = serde_json::json!({
+            "path": "/work/docs/ambiguous.md",
+            "language": "mermaid",
+            "info": "mermaid",
+            "text": "flowchart LR\n  A --> B",
+            "startLine": null,
+            "endLine": null,
+            "contentRange": null,
+            "linePrefix": null,
+            "readOnly": false,
+            "viewMode": "live"
+        })
+        .to_string();
+
+        plugin.run_command(CMD_EDIT_DIAGRAM, &ctx, Some(&menu_arg)).unwrap();
+        plugin.handle(DIALOG_ID, ViewEvent::Message(r#"{"type":"ready"}"#.into()), &ctx).unwrap();
+        let init: serde_json::Value =
+            serde_json::from_str(&host.view_messages().last().unwrap().1).unwrap();
+        assert_eq!(init["readOnly"], true);
+
+        let apply_msg = serde_json::json!({ "type": "apply", "source": "flowchart TD\n  X --> Y" }).to_string();
+        plugin.handle(DIALOG_ID, ViewEvent::Message(apply_msg), &ctx).unwrap();
+        let applied: serde_json::Value =
+            serde_json::from_str(&host.view_messages().last().unwrap().1).unwrap();
+        assert_eq!(applied["ok"], false);
+        assert_eq!(host.editor_text(), initial);
     }
 }

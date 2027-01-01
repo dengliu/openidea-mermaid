@@ -283,7 +283,9 @@ export function DialogApp() {
               {status.text}
             </span>
           )}
-          <span className={styles.hint}>Auto-saved · Esc to close</span>
+          <span className={styles.hint}>
+            {readOnly ? "Read-only · Esc to close" : "Auto-saved · Esc to close"}
+          </span>
         </div>
       </footer>
     </div>

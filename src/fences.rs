@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct JsonPosition {
     pub line: u32,
-    pub col: u32,
+    #[serde(alias = "col")]
+    pub character: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,8 +24,8 @@ pub struct JsonRange {
 impl From<JsonRange> for Range {
     fn from(r: JsonRange) -> Self {
         Range {
-            start: Position { line: r.start.line, character: r.start.col },
-            end: Position { line: r.end.line, character: r.end.col },
+            start: Position { line: r.start.line, character: r.start.character },
+            end: Position { line: r.end.line, character: r.end.character },
         }
     }
 }
@@ -41,6 +42,7 @@ pub struct CodeBlockArg {
     pub start_line: Option<u32>,
     pub end_line: Option<u32>,
     pub content_range: Option<JsonRange>,
+    pub line_prefix: Option<String>,
     pub read_only: Option<bool>,
     pub view_mode: Option<String>,
 }
@@ -54,8 +56,8 @@ pub struct MermaidFence {
     pub end_line: u32,
     pub closed: bool,
     pub content_range: Range,
-    /// Leading blockquote prefix (e.g. `"> "`) stripped from body lines and re-applied on write.
-    pub quote_prefix: String,
+    /// Prefix every body line starts with in the document (blockquote markers and list indentation).
+    pub line_prefix: String,
 }
 
 fn utf16_len(s: &str) -> u32 {
@@ -68,66 +70,107 @@ fn split_lines_preserve_ending(doc: &str) -> (Vec<&str>, &'static str) {
     (lines, eol)
 }
 
-fn parse_blockquote_prefix(line: &str) -> (String, usize) {
+fn columns(whitespace: &str) -> usize {
+    let mut width = 0usize;
+    for ch in whitespace.chars() {
+        width += if ch == '\t' { 4 - (width % 4) } else { 1 };
+    }
+    width
+}
+
+/// Computes the container prefix before a fence opener (nested quotes and list markers),
+/// matching OpenIDEA's `scanFencedCodeBlocks` rules.
+fn parse_container_prefix(line: &str) -> usize {
     let bytes = line.as_bytes();
-    let mut idx = 0;
-    let mut prefix = String::new();
+    let mut idx = 0usize;
     loop {
         let save = idx;
-        while idx < bytes.len() && (bytes[idx] == b' ' || bytes[idx] == b'\t') {
+        while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
             idx += 1;
         }
-        if idx < bytes.len() && bytes[idx] == b'>' {
-            idx += 1;
-            if idx < bytes.len() && (bytes[idx] == b' ' || bytes[idx] == b'\t') {
-                idx += 1;
-            }
-            prefix.push_str(&line[save..idx]);
-        } else {
-            idx = save;
+        if idx >= bytes.len() {
             break;
         }
+        if bytes[idx] == b'>' {
+            idx += 1;
+            continue;
+        }
+        if matches!(bytes[idx], b'-' | b'+' | b'*')
+            && idx + 1 < bytes.len()
+            && matches!(bytes[idx + 1], b' ' | b'\t')
+        {
+            idx += 1;
+            continue;
+        }
+        let digit_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() && idx - digit_start < 9 {
+            idx += 1;
+        }
+        if idx > digit_start
+            && idx + 1 < bytes.len()
+            && matches!(bytes[idx], b'.' | b')')
+            && matches!(bytes[idx + 1], b' ' | b'\t')
+        {
+            idx += 1;
+            continue;
+        }
+        idx = save;
+        break;
     }
-    (prefix, idx)
+    while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
+        idx += 1;
+    }
+    idx
 }
 
-fn strip_blockquote_depth(line: &str, depth: usize) -> &str {
+/// Prefix that every body line must carry: list markers become spaces, quote markers stay.
+fn body_prefix(open_prefix: &str) -> String {
+    let mut prefix: String = open_prefix
+        .chars()
+        .map(|c| if c == '>' || c == '\t' { c } else { ' ' })
+        .collect();
+    if prefix.ends_with('>') {
+        prefix.push(' ');
+    }
+    prefix
+}
+
+/// Strips a container's quote markers and indentation from `line`, or returns `None` if
+/// `line` exits the blockquote container.
+fn strip_line_prefix<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     let mut rest = line;
-    for _ in 0..depth {
+    let mut parts = prefix.split('>');
+    let mut indent = parts.next_back().unwrap_or("");
+    let quote_count = parts.count();
+    for _ in 0..quote_count {
         let trimmed = rest.trim_start_matches([' ', '\t']);
-        if let Some(after_gt) = trimmed.strip_prefix('>') {
-            rest = after_gt
-                .strip_prefix(' ')
-                .or_else(|| after_gt.strip_prefix('\t'))
-                .unwrap_or(after_gt);
-        } else {
+        rest = trimmed.strip_prefix('>')?;
+    }
+    if quote_count > 0 {
+        rest = rest.strip_prefix(' ').unwrap_or(rest);
+        indent = indent.strip_prefix(' ').unwrap_or(indent);
+    }
+    let width = columns(indent);
+    let mut byte_end = 0usize;
+    let mut col = 0usize;
+    for (i, ch) in rest.char_indices() {
+        let next = match ch {
+            ' ' => col + 1,
+            '\t' => col + (4 - (col % 4)),
+            _ => break,
+        };
+        if next > width {
             break;
         }
+        col = next;
+        byte_end = i + ch.len_utf8();
     }
-    rest
+    Some(&rest[byte_end..])
 }
 
-fn strip_optional_list_marker(s: &str) -> &str {
-    let trimmed = s.trim_start_matches([' ', '\t']);
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && matches!(bytes[0], b'-' | b'+' | b'*') && matches!(bytes[1], b' ' | b'\t') {
-        return trimmed[2..].trim_start_matches([' ', '\t']);
-    }
-    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits > 0
-        && bytes.len() > digits + 1
-        && matches!(bytes[digits], b'.' | b')')
-        && matches!(bytes[digits + 1], b' ' | b'\t')
-    {
-        return trimmed[digits + 2..].trim_start_matches([' ', '\t']);
-    }
-    trimmed
-}
-
-fn parse_opening_fence(line: &str) -> Option<(char, usize, String, String, usize)> {
-    let (quote_prefix, after_quote) = parse_blockquote_prefix(line);
-    let quote_depth = quote_prefix.bytes().filter(|&b| b == b'>').count();
-    let rest = strip_optional_list_marker(&line[after_quote..]);
+fn parse_opening_fence(line: &str) -> Option<(char, usize, String, String)> {
+    let prefix_end = parse_container_prefix(line);
+    let rest = &line[prefix_end..];
     let mut chars = rest.chars();
     let fence_char = chars.next()?;
     if fence_char != '`' && fence_char != '~' {
@@ -141,16 +184,20 @@ fn parse_opening_fence(line: &str) -> Option<(char, usize, String, String, usize
     if fence_char == '`' && info_raw.contains('`') {
         return None;
     }
-    Some((fence_char, fence_len, info_raw.trim().to_string(), quote_prefix, quote_depth))
+    Some((fence_char, fence_len, info_raw.trim().to_string(), body_prefix(&line[..prefix_end])))
 }
 
-fn is_closing_fence(line: &str, fence_char: char, fence_len: usize, quote_depth: usize) -> bool {
-    let rest = strip_blockquote_depth(line, quote_depth).trim_start_matches([' ', '\t']);
+fn is_closing_fence(stripped_line: &str, fence_char: char, fence_len: usize) -> bool {
+    let leading_spaces = stripped_line.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 {
+        return false;
+    }
+    let rest = &stripped_line[leading_spaces..];
     if !rest.starts_with(fence_char) {
         return false;
     }
     let count = rest.chars().take_while(|&c| c == fence_char).count();
-    count >= fence_len && rest[count..].trim().is_empty()
+    count >= fence_len && rest[count..].trim_matches([' ', '\t']).is_empty()
 }
 
 fn primary_language(info: &str) -> &str {
@@ -167,62 +214,55 @@ pub fn scan_mermaid_fences(doc: &str) -> Vec<MermaidFence> {
     let mut i = 0usize;
 
     while i < lines.len() {
-        let Some((fence_char, fence_len, info, quote_prefix, quote_depth)) = parse_opening_fence(lines[i]) else {
+        let Some((fence_char, fence_len, info, line_prefix)) = parse_opening_fence(lines[i]) else {
             i += 1;
             continue;
         };
 
         let mut body_lines = Vec::new();
-        let mut close_line = None;
-        for (j, line) in lines.iter().enumerate().skip(i + 1) {
-            if is_closing_fence(line, fence_char, fence_len, quote_depth) {
-                close_line = Some(j);
+        let mut closed = false;
+        let mut cursor = i + 1;
+        while cursor < lines.len() {
+            let Some(stripped) = strip_line_prefix(lines[cursor], &line_prefix) else {
+                break;
+            };
+            if is_closing_fence(stripped, fence_char, fence_len) {
+                closed = true;
                 break;
             }
-            let body = if quote_depth > 0 { strip_blockquote_depth(line, quote_depth) } else { line };
-            body_lines.push(body);
+            body_lines.push(stripped);
+            cursor += 1;
         }
 
+        let end_line = if closed { cursor } else { cursor.saturating_sub(1) };
         let is_mermaid = primary_language(&info).eq_ignore_ascii_case("mermaid");
-        if let Some(close) = close_line {
-            if is_mermaid {
-                let text = body_lines.join("\n").trim_end_matches('\n').to_string();
-                out.push(MermaidFence {
-                    info,
-                    text,
-                    start_line: i as u32,
-                    end_line: close as u32,
-                    closed: true,
-                    content_range: Range {
-                        start: Position { line: (i + 1) as u32, character: 0 },
-                        end: Position { line: close as u32, character: 0 },
-                    },
-                    quote_prefix,
-                });
-            }
-            i = close + 1;
-        } else {
-            if is_mermaid {
-                let last = lines.len() - 1;
-                let last_col = utf16_len(lines[last]);
-                let body_start = (i + 1).min(last);
+        if is_mermaid {
+            let text = body_lines.join("\n").trim_end_matches('\n').to_string();
+            let content_range = if closed {
+                Range {
+                    start: Position { line: (i + 1) as u32, character: 0 },
+                    end: Position { line: end_line as u32, character: 0 },
+                }
+            } else {
+                let last_col = utf16_len(lines[end_line]);
+                let body_start = (i + 1).min(end_line);
                 let start_col = if body_start == i { last_col } else { 0 };
-                let text = body_lines.join("\n").trim_end_matches('\n').to_string();
-                out.push(MermaidFence {
-                    info,
-                    text,
-                    start_line: i as u32,
-                    end_line: last as u32,
-                    closed: false,
-                    content_range: Range {
-                        start: Position { line: body_start as u32, character: start_col },
-                        end: Position { line: last as u32, character: last_col },
-                    },
-                    quote_prefix,
-                });
-            }
-            break;
+                Range {
+                    start: Position { line: body_start as u32, character: start_col },
+                    end: Position { line: end_line as u32, character: last_col },
+                }
+            };
+            out.push(MermaidFence {
+                info,
+                text,
+                start_line: i as u32,
+                end_line: end_line as u32,
+                closed,
+                content_range,
+                line_prefix,
+            });
         }
+        i = end_line + 1;
     }
 
     out
@@ -251,18 +291,29 @@ pub fn resolve_target_fence(doc: &str, start_line: Option<u32>, expected_text: O
 }
 
 /// Formats replacement text for `fence.content_range`, preserving document line endings and
-/// blockquote prefix when the fence sits inside a blockquote.
+/// `line_prefix` (list indentation / blockquote markers) when the fence is nested.
 pub fn build_fence_body_edit(doc: &str, fence: &MermaidFence, new_source: &str) -> TextEdit {
+    build_fence_body_edit_with_prefix(doc, fence, new_source, &fence.line_prefix)
+}
+
+/// Formats replacement text using an explicit `line_prefix` (such as one delivered by
+/// OpenIDEA's `markdown.codeBlock` command payload).
+pub fn build_fence_body_edit_with_prefix(
+    doc: &str,
+    fence: &MermaidFence,
+    new_source: &str,
+    line_prefix: &str,
+) -> TextEdit {
     let (_lines, eol) = split_lines_preserve_ending(doc);
     let cleaned = new_source.replace("\r\n", "\n").trim_end_matches('\n').to_string();
     let body = if cleaned.is_empty() {
         String::new()
-    } else if fence.quote_prefix.is_empty() {
+    } else if line_prefix.is_empty() {
         cleaned.split('\n').collect::<Vec<_>>().join(eol)
     } else {
         cleaned
             .split('\n')
-            .map(|l| format!("{}{}", fence.quote_prefix, l))
+            .map(|l| format!("{line_prefix}{l}"))
             .collect::<Vec<_>>()
             .join(eol)
     };
